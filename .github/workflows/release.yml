@@ -1,0 +1,99 @@
+name: Build and publish Browser Moon 4.6.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'BrowserMoon_4.6.0_Project.zip'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: browser-moon-release-4-6-0
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - name: Получить файлы репозитория
+        uses: actions/checkout@v4
+
+      - name: Распаковать проект Browser Moon
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'BrowserMoon_4.6.0_Project.zip')) { throw 'Не найден BrowserMoon_4.6.0_Project.zip в корне репозитория.' }
+          New-Item -ItemType Directory -Force -Path 'build/source' | Out-Null
+          Expand-Archive -LiteralPath 'BrowserMoon_4.6.0_Project.zip' -DestinationPath 'build/source' -Force
+
+      - name: Установить Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: build/source/requirements.txt
+
+      - name: Установить зависимости
+        working-directory: build/source
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Проверить синтаксис
+        working-directory: build/source
+        run: python -m py_compile main.py
+
+      - name: Собрать отдельный Windows EXE
+        working-directory: build/source
+        shell: cmd
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name BrowserMoon --icon moon_icon.ico
+          --add-data "assets;assets"
+          --collect-all PySide6 --collect-all shiboken6
+          --hidden-import PySide6.QtWebEngineCore
+          --hidden-import PySide6.QtWebEngineWidgets main.py
+
+      - name: Подготовить EXE-пакет обновления
+        working-directory: build/source
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'dist/BrowserMoon.exe')) { throw 'BrowserMoon.exe не создан.' }
+          New-Item -ItemType Directory -Force -Path 'release_package' | Out-Null
+          Copy-Item 'dist/BrowserMoon.exe' 'release_package/BrowserMoon.exe' -Force
+          Compress-Archive -LiteralPath 'release_package/BrowserMoon.exe' -DestinationPath 'BrowserMoon_Update_4.6.0.zip' -Force
+
+      - name: Создать ключ и SHA-256 по готовому ZIP
+        working-directory: build/source
+        env:
+          RELEASE_VERSION: '4.6.0'
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python tools/generate_update_key.py
+
+      - name: Опубликовать релиз и файлы
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v4.6.0
+          name: Browser Moon 4.6.0
+          body: |
+            Browser Moon 4.6.0 — обновлённый настольный интерфейс Windows Edition.
+
+            - Переработанное оформление окна, боковой панели, вкладок и адресной строки.
+            - Более цельная главная страница с прежними обоями и быстрым доступом.
+            - Обновлённые стили настроек, закладок, истории, загрузок и внутренних страниц.
+            - Отдельный Windows EXE без необходимости устанавливать Python на целевой компьютер.
+            - ZIP обновления содержит BrowserMoon.exe и совместим с EXE-обновлятором.
+
+            Для обновления импортируйте update_key_4.6.0.txt в Настройки → Обновления.
+          files: |
+            build/source/dist/BrowserMoon.exe
+            build/source/BrowserMoon_Update_4.6.0.zip
+            build/source/update_key_4.6.0.txt
+            build/source/SHA256_4.6.0.txt
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
